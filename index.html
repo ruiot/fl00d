@@ -1,0 +1,634 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>fl00d</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  background: #0d0d0d;
+  color: #ddd;
+  font-family: monospace;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-height: 100dvh;
+  padding: 12px 10px;
+  gap: 10px;
+  user-select: none;
+}
+h1 { font-size: 1.8rem; letter-spacing: 6px; color: #fff; }
+.label { font-size: 0.65rem; letter-spacing: 2px; color: #444; text-align: center; margin-bottom: 2px; }
+
+/* settings — always visible */
+#settings-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  max-width: 560px;
+  background: #141414;
+  border: 1px solid #222;
+  border-radius: 8px;
+  padding: 9px 12px;
+}
+.setting-row { display: flex; align-items: center; gap: 8px; }
+.setting-label { font-size: 0.65rem; letter-spacing: 2px; color: #555; width: 46px; flex-shrink: 0; }
+.chips { display: flex; gap: 4px; flex-wrap: wrap; }
+.chip {
+  padding: 4px 10px;
+  font-family: monospace;
+  font-size: 0.76rem;
+  letter-spacing: 1px;
+  border: 1px solid #2a2a2a;
+  background: #1a1a1a;
+  color: #555;
+  border-radius: 4px;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: color 0.1s, border-color 0.1s, background 0.1s;
+}
+.chip:active { background: #252525; }
+.chip.active { border-color: #666; background: #252525; color: #ddd; }
+
+/* both sections share layout */
+.section {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+}
+
+.pair { display: flex; gap: 8px; align-items: flex-start; justify-content: center; }
+.panel { display: flex; flex-direction: column; align-items: center; }
+video, canvas { display: block; border-radius: 4px; border: 2px solid #222; }
+
+.row { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+.btn {
+  padding: 10px 18px;
+  font-family: monospace;
+  font-size: 0.9rem;
+  letter-spacing: 2px;
+  border: 2px solid #333;
+  background: #1a1a1a;
+  color: #ccc;
+  border-radius: 6px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.btn:active { background: #2e2e2e; }
+
+#status { font-size: 0.9rem; letter-spacing: 2px; color: #888; }
+#status span { color: #fff; }
+#game-params { font-size: 0.65rem; letter-spacing: 1px; color: #444; }
+
+#result-bar {
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+#result-msg { font-size: 1.5rem; letter-spacing: 4px; color: #fff; }
+#result-sub { font-size: 0.8rem; letter-spacing: 2px; color: #666; }
+
+#color-buttons { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+.color-btn {
+  border-radius: 50%;
+  border: 3px solid transparent;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform 0.1s, border-color 0.12s, box-shadow 0.12s;
+  outline: none;
+}
+.color-btn:active { transform: scale(0.88); }
+.color-btn.current {
+  border-color: #fff;
+  transform: scale(1.12);
+  /* box-shadow managed in JS to stack ring + glow */
+}
+</style>
+</head>
+<body>
+
+<h1>fl00d</h1>
+
+<!-- settings — always visible -->
+<div id="settings-panel">
+  <div class="setting-row">
+    <span class="setting-label">grid</span>
+    <div class="chips" data-key="grid">
+      <button class="chip" data-val="16">16</button>
+      <button class="chip" data-val="24">24</button>
+      <button class="chip" data-val="32">32</button>
+      <button class="chip" data-val="48">48</button>
+    </div>
+  </div>
+</div>
+
+<!-- camera phase -->
+<div id="camera-section" class="section">
+  <div class="pair">
+    <div class="panel">
+      <div class="label">live</div>
+      <video id="video" autoplay playsinline muted></video>
+    </div>
+    <div class="panel">
+      <div class="label">mosaic preview</div>
+      <canvas id="preview-canvas"></canvas>
+    </div>
+  </div>
+  <div class="row">
+    <button class="btn" id="flip-btn">flip cam</button>
+    <button class="btn" id="gallery-btn">gallery</button>
+    <button class="btn" id="capture-btn">capture</button>
+  </div>
+  <input type="file" id="gallery-input" accept="image/*" style="display:none">
+</div>
+
+<!-- game phase -->
+<div id="game-section" class="section" style="display:none;">
+  <div id="status">moves: <span id="move-count">0</span> / <span id="max-moves-el">0</span></div>
+  <div id="game-params"></div>
+  <div class="pair">
+    <div class="panel">
+      <div class="label">palette</div>
+      <canvas id="snapshot-canvas"></canvas>
+    </div>
+    <div class="panel">
+      <div class="label">fl00d</div>
+      <canvas id="game-canvas"></canvas>
+    </div>
+  </div>
+  <div id="result-bar">
+    <div id="result-msg"></div>
+    <div id="result-sub"></div>
+  </div>
+  <div id="color-buttons"></div>
+  <div class="row">
+    <button class="btn" id="retry-btn">retry</button>
+    <button class="btn" id="recapture-btn">recapture</button>
+  </div>
+</div>
+
+<script>
+const N_COLORS = 8;
+const MASTER_SIZE = 512;
+
+let GRID = 24, MAX_MOVES, CELL, CSIZE;
+const PANEL_MAX = Math.floor((Math.min(window.innerWidth, 640) * 0.92 - 8) / 2);
+const KMEANS_ITER = 16;
+
+function applyConfig() {
+  MAX_MOVES = Math.round(N_COLORS * Math.log2(GRID));
+  CELL      = Math.max(4, Math.floor(PANEL_MAX / GRID));
+  CSIZE     = GRID * CELL;
+
+  video.style.width = video.style.height = CSIZE + 'px';
+  [previewCanvas, snapshotCanvas, gameCanvas].forEach(c => {
+    c.width = c.height = CSIZE;
+    c.style.width = c.style.height = CSIZE + 'px';
+  });
+  maxMovesEl.textContent = MAX_MOVES;
+
+  document.querySelectorAll('.chip').forEach(chip => {
+    chip.classList.toggle('active', parseInt(chip.dataset.val) === GRID);
+  });
+
+  if (hasCapture && gamePhase) buildAndStart();
+}
+
+document.querySelectorAll('.chips').forEach(group => {
+  group.addEventListener('click', e => {
+    const chip = e.target.closest('.chip');
+    if (!chip) return;
+    GRID = parseInt(chip.dataset.val);
+    applyConfig();
+  });
+});
+
+// --- elements ---
+const video          = document.getElementById('video');
+const captureBtn     = document.getElementById('capture-btn');
+const flipBtn        = document.getElementById('flip-btn');
+const galleryBtn     = document.getElementById('gallery-btn');
+const galleryInput   = document.getElementById('gallery-input');
+const cameraSection  = document.getElementById('camera-section');
+const gameSection    = document.getElementById('game-section');
+const previewCanvas  = document.getElementById('preview-canvas');
+const snapshotCanvas = document.getElementById('snapshot-canvas');
+const gameCanvas     = document.getElementById('game-canvas');
+const pCtx           = previewCanvas.getContext('2d');
+const sCtx           = snapshotCanvas.getContext('2d');
+const gCtx           = gameCanvas.getContext('2d');
+const moveCountEl    = document.getElementById('move-count');
+const maxMovesEl     = document.getElementById('max-moves-el');
+const colorBtnsEl    = document.getElementById('color-buttons');
+const resultBar      = document.getElementById('result-bar');
+const resultMsg      = document.getElementById('result-msg');
+const resultSub      = document.getElementById('result-sub');
+const gameParamsEl   = document.getElementById('game-params');
+
+video.style.objectFit = 'cover';
+gameCanvas.style.imageRendering    = 'pixelated';
+previewCanvas.style.imageRendering = 'pixelated';
+snapshotCanvas.style.imageRendering = 'pixelated';
+
+// --- state ---
+let grid = [], originalGrid = [], palette = [], labCentroids = [];
+let originalPhoto = null, grayPhoto = null, posterizedPhoto = null, masterPhoto = null;
+let floodSet = new Set();
+let moves = 0;
+let gameActive = false;
+let hasCapture = false;
+let gamePhase = false;
+let facingMode = 'user';
+let previewRafId = null;
+let lastPreviewTs = 0;
+
+applyConfig();
+
+// --- LAB color space ---
+function rgbToLab([r, g, b]) {
+  let R = r/255, G = g/255, B = b/255;
+  R = R > 0.04045 ? Math.pow((R+0.055)/1.055, 2.4) : R/12.92;
+  G = G > 0.04045 ? Math.pow((G+0.055)/1.055, 2.4) : G/12.92;
+  B = B > 0.04045 ? Math.pow((B+0.055)/1.055, 2.4) : B/12.92;
+  let X = (R*0.4124 + G*0.3576 + B*0.1805) / 0.95047;
+  let Y = (R*0.2126 + G*0.7152 + B*0.0722) / 1.00000;
+  let Z = (R*0.0193 + G*0.1192 + B*0.9505) / 1.08883;
+  const f = t => t > 0.008856 ? Math.cbrt(t) : 7.787*t + 16/116;
+  return [116*f(Y) - 16, 500*(f(X) - f(Y)), 200*(f(Y) - f(Z))];
+}
+
+function labToRgb([L, a, b]) {
+  const f = t => t > 0.20690 ? t*t*t : (t - 16/116) / 7.787;
+  let X = 0.95047 * f((L+16)/116 + a/500);
+  let Y = 1.00000 * f((L+16)/116);
+  let Z = 1.08883 * f((L+16)/116 - b/200);
+  let R =  X*3.2406 + Y*-1.5372 + Z*-0.4986;
+  let G = -X*0.9689 + Y*1.8758  + Z*0.0415;
+  let B =  X*0.0557 + Y*-0.2040 + Z*1.0570;
+  const gamma = v => Math.max(0,v) > 0.0031308 ? 1.055*Math.pow(Math.max(0,v),1/2.4)-0.055 : 12.92*Math.max(0,v);
+  return [R,G,B].map(v => Math.round(Math.max(0, Math.min(255, gamma(v)*255))));
+}
+
+// hue in [0,1], grays return -1 (sort to front)
+function rgbHue([r, g, b]) {
+  const max = Math.max(r,g,b), min = Math.min(r,g,b), d = max-min;
+  if (d < 12) return -1; // near-gray
+  let h = max===r ? (g-b)/d+(g<b?6:0) : max===g ? (b-r)/d+2 : (r-g)/d+4;
+  return h / 6;
+}
+
+// --- k-means (generic) ---
+const dist2 = (a, b) => a.reduce((s, v, i) => s + (v-b[i])**2, 0);
+
+function kMeans(colors, k) {
+  const cs = [colors[Math.floor(Math.random()*colors.length)].slice()];
+  while (cs.length < k) {
+    const ds = colors.map(c => Math.min(...cs.map(ct => dist2(c, ct))));
+    const total = ds.reduce((a,b) => a+b, 0);
+    let r = Math.random()*total, picked = colors[colors.length-1].slice();
+    for (let i = 0; i < colors.length; i++) { r -= ds[i]; if (r <= 0) { picked = colors[i].slice(); break; } }
+    cs.push(picked);
+  }
+  for (let iter = 0; iter < KMEANS_ITER; iter++) {
+    const clusters = Array.from({length: k}, () => []);
+    for (const c of colors) {
+      let best = 0, bd = Infinity;
+      for (let i = 0; i < k; i++) { const d = dist2(c, cs[i]); if (d < bd) { bd = d; best = i; } }
+      clusters[best].push(c);
+    }
+    let moved = false;
+    for (let i = 0; i < k; i++) {
+      if (!clusters[i].length) continue;
+      const n = clusters[i].length;
+      const nc = cs[i].map((_,j) => clusters[i].reduce((s,c) => s+c[j], 0) / n);
+      if (dist2(nc, cs[i]) > 0.01) moved = true;
+      cs[i] = nc;
+    }
+    if (!moved) break;
+  }
+  return cs;
+}
+
+function buildPalette(raw) {
+  const labs = raw.map(rgbToLab);
+  labCentroids = kMeans(labs, N_COLORS);
+  palette = labCentroids.map(labToRgb);
+}
+
+function quantizeLab(raw) {
+  return raw.map(rgb => {
+    const lab = rgbToLab(rgb);
+    let best = 0, bd = Infinity;
+    for (let i = 0; i < labCentroids.length; i++) {
+      const d = dist2(lab, labCentroids[i]);
+      if (d < bd) { bd = d; best = i; }
+    }
+    return best;
+  });
+}
+
+// Sort palette by hue so similar colors are adjacent; remap grid indices
+function sortPaletteByHue() {
+  const order = palette.map((rgb, i) => ({ i, h: rgbHue(rgb) }));
+  order.sort((a, b) => a.h - b.h);
+  const remap = new Array(N_COLORS);
+  order.forEach((o, newIdx) => remap[o.i] = newIdx);
+  palette       = order.map(o => palette[o.i]);
+  labCentroids  = order.map(o => labCentroids[o.i]);
+  originalGrid  = originalGrid.map(row => row.map(idx => remap[idx]));
+}
+
+// --- image helpers ---
+function sampleGrid(srcCanvas) {
+  const off = document.createElement('canvas');
+  off.width = GRID; off.height = GRID;
+  off.getContext('2d').drawImage(srcCanvas, 0, 0, GRID, GRID);
+  const data = off.getContext('2d').getImageData(0, 0, GRID, GRID).data;
+  const raw = [];
+  for (let i = 0; i < GRID*GRID; i++) raw.push([data[i*4], data[i*4+1], data[i*4+2]]);
+  return raw;
+}
+
+function makeGrayscale(srcCanvas) {
+  const gc = document.createElement('canvas');
+  gc.width = gc.height = CSIZE;
+  const c = gc.getContext('2d');
+  c.drawImage(srcCanvas, 0, 0);
+  const img = c.getImageData(0, 0, CSIZE, CSIZE);
+  for (let i = 0; i < img.data.length; i += 4) {
+    const g = Math.round(img.data[i]*0.299 + img.data[i+1]*0.587 + img.data[i+2]*0.114);
+    img.data[i] = img.data[i+1] = img.data[i+2] = g;
+  }
+  c.putImageData(img, 0, 0);
+  return gc;
+}
+
+// Map every pixel to its nearest palette color (pixel-level posterization)
+function makePosterized(srcCanvas) {
+  const pc = document.createElement('canvas');
+  pc.width = pc.height = CSIZE;
+  const c = pc.getContext('2d');
+  c.drawImage(srcCanvas, 0, 0);
+  const img = c.getImageData(0, 0, CSIZE, CSIZE);
+  for (let i = 0; i < img.data.length; i += 4) {
+    const lab = rgbToLab([img.data[i], img.data[i+1], img.data[i+2]]);
+    let best = 0, bd = Infinity;
+    for (let j = 0; j < labCentroids.length; j++) {
+      const d = dist2(lab, labCentroids[j]);
+      if (d < bd) { bd = d; best = j; }
+    }
+    const [R, G, B] = palette[best];
+    img.data[i] = R; img.data[i+1] = G; img.data[i+2] = B;
+  }
+  c.putImageData(img, 0, 0);
+  return pc;
+}
+
+function cropToSquare(src, size) {
+  const off = document.createElement('canvas');
+  off.width = off.height = size;
+  const oc = off.getContext('2d');
+  const sw = src.videoWidth ?? src.naturalWidth ?? src.width;
+  const sh = src.videoHeight ?? src.naturalHeight ?? src.height;
+  const side = Math.min(sw, sh);
+  oc.drawImage(src, (sw-side)/2, (sh-side)/2, side, side, 0, 0, size, size);
+  return off;
+}
+
+// --- capture / re-process ---
+function processCapture(sourceElement) {
+  masterPhoto = document.createElement('canvas');
+  masterPhoto.width = masterPhoto.height = MASTER_SIZE;
+  masterPhoto.getContext('2d').drawImage(cropToSquare(sourceElement, MASTER_SIZE), 0, 0);
+  hasCapture = true;
+  buildAndStart();
+}
+
+function buildAndStart() {
+  // display-size photo
+  originalPhoto = document.createElement('canvas');
+  originalPhoto.width = originalPhoto.height = CSIZE;
+  originalPhoto.getContext('2d').drawImage(masterPhoto, 0, 0, CSIZE, CSIZE);
+  grayPhoto = makeGrayscale(originalPhoto);
+
+  // quantize
+  const raw = sampleGrid(masterPhoto);
+  buildPalette(raw);
+  const flat = quantizeLab(raw);
+  originalGrid = [];
+  for (let r = 0; r < GRID; r++) originalGrid[r] = flat.slice(r*GRID, (r+1)*GRID);
+
+  // sort palette by hue (remaps originalGrid indices)
+  sortPaletteByHue();
+
+  // pixel-level posterization using final sorted palette
+  posterizedPhoto = makePosterized(originalPhoto);
+
+  grid = originalGrid.map(row => [...row]);
+  cancelAnimationFrame(previewRafId);
+  startGame();
+}
+
+// --- camera ---
+let stream = null;
+async function startCamera() {
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: facingMode }, width: { ideal: 640 }, height: { ideal: 640 } }
+    });
+    video.srcObject = stream;
+  } catch {
+    try { stream = await navigator.mediaDevices.getUserMedia({ video: true }); video.srcObject = stream; }
+    catch { alert('camera access required'); }
+  }
+}
+
+flipBtn.addEventListener('click', () => {
+  facingMode = facingMode === 'user' ? 'environment' : 'user';
+  startCamera();
+});
+
+captureBtn.addEventListener('click', () => processCapture(video));
+
+galleryBtn.addEventListener('click', () => galleryInput.click());
+galleryInput.addEventListener('change', e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  e.target.value = '';
+  const img = new Image();
+  img.onload = () => processCapture(img);
+  img.src = URL.createObjectURL(file);
+});
+
+// --- live mosaic preview ---
+function tickPreview(ts) {
+  if (ts - lastPreviewTs > 800 && video.readyState >= 2) {
+    lastPreviewTs = ts;
+    const sq = cropToSquare(video, CSIZE);
+    const raw = sampleGrid(sq);
+    const labs = raw.map(rgbToLab);
+    const cents = kMeans(labs, N_COLORS);
+    const pal = cents.map(labToRgb);
+    const indices = raw.map(rgb => {
+      const lab = rgbToLab(rgb);
+      let best = 0, bd = Infinity;
+      for (let i = 0; i < cents.length; i++) { const d = dist2(lab, cents[i]); if (d < bd) { bd = d; best = i; } }
+      return best;
+    });
+    for (let r = 0; r < GRID; r++) {
+      for (let c = 0; c < GRID; c++) {
+        const [R, G, B] = pal[indices[r*GRID+c]];
+        pCtx.fillStyle = `rgb(${R},${G},${B})`;
+        pCtx.fillRect(c*CELL, r*CELL, CELL, CELL);
+      }
+    }
+  }
+  previewRafId = requestAnimationFrame(tickPreview);
+}
+
+// --- game ---
+function initFloodSet() {
+  const start = grid[0][0];
+  floodSet = new Set([0]);
+  const q = [0];
+  while (q.length) {
+    const key = q.pop();
+    const r = Math.floor(key/GRID), c = key%GRID;
+    for (const [nr,nc] of [[r-1,c],[r+1,c],[r,c-1],[r,c+1]]) {
+      if (nr<0||nr>=GRID||nc<0||nc>=GRID) continue;
+      const nk = nr*GRID+nc;
+      if (!floodSet.has(nk) && grid[nr][nc]===start) { floodSet.add(nk); q.push(nk); }
+    }
+  }
+}
+
+function startGame() {
+  moves = 0; gameActive = true; gamePhase = true;
+  resultBar.style.display = 'none';
+  colorBtnsEl.style.display = 'flex';
+  cameraSection.style.display = 'none';
+  gameSection.style.display = 'flex';
+  maxMovesEl.textContent = MAX_MOVES;
+  gameParamsEl.textContent = `${GRID}×${GRID}  ·  ${N_COLORS} colors  ·  ${MAX_MOVES} moves`;
+  initFloodSet();
+  buildColorButtons();
+  render();
+  updateStatus();
+}
+
+function buildColorButtons() {
+  const sz = 54;
+  colorBtnsEl.innerHTML = '';
+  for (let i = 0; i < N_COLORS; i++) {
+    const btn = document.createElement('button');
+    btn.className = 'color-btn';
+    btn.style.width = btn.style.height = sz + 'px';
+    const [R, G, B] = palette[i];
+    btn.style.background = `rgb(${R},${G},${B})`;
+    btn.dataset.ring = 'rgba(255,255,255,0.35)';
+    btn.style.boxShadow = '0 0 0 2px rgba(255,255,255,0.35)';
+    btn.dataset.idx = i;
+    btn.addEventListener('click', () => makeMove(i));
+    colorBtnsEl.appendChild(btn);
+  }
+}
+
+function makeMove(colorIdx) {
+  if (!gameActive || colorIdx === grid[0][0]) return;
+  moves++;
+  for (const key of floodSet) {
+    const r = Math.floor(key/GRID), c = key%GRID;
+    grid[r][c] = colorIdx;
+  }
+  const frontier = [...floodSet];
+  while (frontier.length) {
+    const key = frontier.pop();
+    const r = Math.floor(key/GRID), c = key%GRID;
+    for (const [nr,nc] of [[r-1,c],[r+1,c],[r,c-1],[r,c+1]]) {
+      if (nr<0||nr>=GRID||nc<0||nc>=GRID) continue;
+      const nk = nr*GRID+nc;
+      if (!floodSet.has(nk) && grid[nr][nc]===colorIdx) { floodSet.add(nk); frontier.push(nk); }
+    }
+  }
+  render(); updateStatus(); checkEnd();
+}
+
+function checkEnd() {
+  if (floodSet.size === GRID*GRID) {
+    gameActive = false;
+    resultMsg.textContent = 'fl00d3d';
+    resultSub.textContent = `${moves} / ${MAX_MOVES} moves`;
+    resultBar.style.display = 'flex';
+    colorBtnsEl.style.display = 'none';
+  } else if (moves >= MAX_MOVES) {
+    gameActive = false;
+    resultMsg.textContent = '0v3rfl0w';
+    resultSub.textContent = `${floodSet.size} / ${GRID*GRID} cells`;
+    resultBar.style.display = 'flex';
+    colorBtnsEl.style.display = 'none';
+  }
+}
+
+function renderSnapshot() {
+  // Unflooded: grayscale (colorless real world).
+  // Flooded: posterized (flat artificial palette).
+  // Flooding transforms gray → vivid flat color.
+  sCtx.drawImage(grayPhoto, 0, 0);
+  if (floodSet.size === 0) return;
+  sCtx.save();
+  sCtx.beginPath();
+  for (const key of floodSet) {
+    const r = Math.floor(key/GRID), c = key%GRID;
+    sCtx.rect(c*CELL, r*CELL, CELL, CELL);
+  }
+  sCtx.clip();
+  sCtx.drawImage(posterizedPhoto, 0, 0);
+  sCtx.restore();
+}
+
+function render() {
+  const currentColor = grid[0][0];
+  for (let r = 0; r < GRID; r++) {
+    for (let c = 0; c < GRID; c++) {
+      const [R, G, B] = palette[grid[r][c]];
+      gCtx.fillStyle = `rgb(${R},${G},${B})`;
+      gCtx.fillRect(c*CELL, r*CELL, CELL, CELL);
+    }
+  }
+  renderSnapshot();
+  document.querySelectorAll('.color-btn').forEach(btn => {
+    const isCurrent = +btn.dataset.idx === currentColor;
+    btn.classList.toggle('current', isCurrent);
+    btn.style.boxShadow = isCurrent
+      ? `0 0 0 2px ${btn.dataset.ring}, 0 0 12px rgba(255,255,255,0.55)`
+      : `0 0 0 2px ${btn.dataset.ring}`;
+  });
+}
+
+function updateStatus() { moveCountEl.textContent = moves; }
+
+document.getElementById('retry-btn').addEventListener('click', () => {
+  grid = originalGrid.map(row => [...row]); startGame();
+});
+
+function goToCamera() {
+  gamePhase = false;
+  gameSection.style.display = 'none';
+  cameraSection.style.display = 'flex';
+  startCamera();
+  previewRafId = requestAnimationFrame(tickPreview);
+}
+document.getElementById('recapture-btn').addEventListener('click', goToCamera);
+
+// --- boot ---
+startCamera();
+previewRafId = requestAnimationFrame(tickPreview);
+</script>
+</body>
+</html>
