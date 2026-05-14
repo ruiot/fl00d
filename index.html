@@ -79,6 +79,29 @@ video, canvas { display: block; border-radius: 4px; border: 2px solid #222; }
 }
 .btn:active { background: #2e2e2e; }
 
+/* game header: status left, action buttons top-right */
+#game-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  max-width: 560px;
+}
+#action-btns { display: flex; gap: 6px; }
+.action-btn {
+  padding: 6px 11px;
+  font-family: monospace;
+  font-size: 0.72rem;
+  letter-spacing: 1.5px;
+  border: 1px solid #2a2a2a;
+  background: #1a1a1a;
+  color: #666;
+  border-radius: 5px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.action-btn:active { background: #252525; color: #aaa; }
+
 #status { font-size: 0.9rem; letter-spacing: 2px; color: #888; }
 #status span { color: #fff; }
 
@@ -139,7 +162,13 @@ video, canvas { display: block; border-radius: 4px; border: 2px solid #222; }
 
 <!-- game phase -->
 <div id="game-section" class="section" style="display:none;">
-  <div id="status">moves: <span id="move-count">0</span> / <span id="max-moves-el">0</span></div>
+  <div id="game-header">
+    <div id="action-btns">
+      <button class="action-btn" id="retry-btn">shuffle</button>
+      <button class="action-btn" id="recapture-btn">recapture</button>
+    </div>
+    <div id="status">moves: <span id="move-count">0</span> / <span id="max-moves-el">0</span></div>
+  </div>
   <div class="pair">
     <div class="panel">
       <canvas id="snapshot-canvas"></canvas>
@@ -149,10 +178,6 @@ video, canvas { display: block; border-radius: 4px; border: 2px solid #222; }
     </div>
   </div>
   <div id="color-buttons"></div>
-  <div class="row">
-    <button class="btn" id="retry-btn">retry</button>
-    <button class="btn" id="recapture-btn">recapture</button>
-  </div>
 </div>
 
 <script>
@@ -192,33 +217,35 @@ document.querySelectorAll('.chips').forEach(group => {
 });
 
 // --- elements ---
-const video          = document.getElementById('video');
-const captureBtn     = document.getElementById('capture-btn');
-const flipBtn        = document.getElementById('flip-btn');
-const galleryBtn     = document.getElementById('gallery-btn');
-const galleryInput   = document.getElementById('gallery-input');
-const cameraSection  = document.getElementById('camera-section');
-const gameSection    = document.getElementById('game-section');
-const previewCanvas  = document.getElementById('preview-canvas');
-const snapshotCanvas = document.getElementById('snapshot-canvas');
-const gameCanvas     = document.getElementById('game-canvas');
-const pCtx           = previewCanvas.getContext('2d');
-const sCtx           = snapshotCanvas.getContext('2d');
-const gCtx           = gameCanvas.getContext('2d');
-const moveCountEl    = document.getElementById('move-count');
-const maxMovesEl     = document.getElementById('max-moves-el');
-const colorBtnsEl    = document.getElementById('color-buttons');
+const video           = document.getElementById('video');
+const captureBtn      = document.getElementById('capture-btn');
+const flipBtn         = document.getElementById('flip-btn');
+const galleryBtn      = document.getElementById('gallery-btn');
+const galleryInput    = document.getElementById('gallery-input');
+const cameraSection   = document.getElementById('camera-section');
+const gameSection     = document.getElementById('game-section');
+const previewCanvas   = document.getElementById('preview-canvas');
+const snapshotCanvas  = document.getElementById('snapshot-canvas');
+const gameCanvas      = document.getElementById('game-canvas');
+const pCtx            = previewCanvas.getContext('2d');
+const sCtx            = snapshotCanvas.getContext('2d');
+const gCtx            = gameCanvas.getContext('2d');
+const moveCountEl     = document.getElementById('move-count');
+const maxMovesEl      = document.getElementById('max-moves-el');
+const colorBtnsEl     = document.getElementById('color-buttons');
+const retryShuffleBtn = document.getElementById('retry-btn');
 
 video.style.objectFit = 'cover';
-gameCanvas.style.imageRendering    = 'pixelated';
-previewCanvas.style.imageRendering = 'pixelated';
+gameCanvas.style.imageRendering     = 'pixelated';
+previewCanvas.style.imageRendering  = 'pixelated';
 snapshotCanvas.style.imageRendering = 'pixelated';
 
 // --- state ---
-let grid = [], originalGrid = [], palette = [], labCentroids = [];
+let grid = [], originalGrid = [], photoGrid = [], palette = [], labCentroids = [];
 let originalPhoto = null, grayPhoto = null, posterizedPhoto = null, masterPhoto = null;
 let floodSet = new Set();
 let moves = 0;
+let isShuffled = false;
 let gameActive = false;
 let hasCapture = false;
 let gamePhase = false;
@@ -379,6 +406,35 @@ function cropToSquare(src, size) {
   return off;
 }
 
+// Classic SMPTE-style 8-bar test pattern — used when camera is unavailable
+function makeTestPattern() {
+  const c = document.createElement('canvas');
+  c.width = c.height = MASTER_SIZE;
+  const ctx = c.getContext('2d');
+  const bars = [
+    [192, 192, 192], // white
+    [192, 192,   0], // yellow
+    [  0, 192, 192], // cyan
+    [  0, 192,   0], // green
+    [192,   0, 192], // magenta
+    [192,   0,   0], // red
+    [  0,   0, 192], // blue
+    [ 16,  16,  16], // near-black
+  ];
+  const bw = MASTER_SIZE / bars.length;
+  const topH = Math.floor(MASTER_SIZE * 0.72);
+  bars.forEach(([r, g, b], i) => {
+    ctx.fillStyle = `rgb(${r},${g},${b})`;
+    ctx.fillRect(Math.round(i * bw), 0, Math.ceil(bw), topH);
+  });
+  // bottom strip: reversed narrow bars
+  [...bars].reverse().forEach(([r, g, b], i) => {
+    ctx.fillStyle = `rgb(${r},${g},${b})`;
+    ctx.fillRect(Math.round(i * bw), topH, Math.ceil(bw), MASTER_SIZE - topH);
+  });
+  return c;
+}
+
 // --- capture / re-process ---
 function processCapture(sourceElement) {
   masterPhoto = document.createElement('canvas');
@@ -405,6 +461,9 @@ function buildAndStart() {
   // sort palette by hue (remaps originalGrid indices)
   sortPaletteByHue();
 
+  photoGrid = originalGrid.map(row => [...row]);
+  isShuffled = false;
+
   // pixel-level posterization using final sorted palette
   posterizedPhoto = makePosterized(originalPhoto);
 
@@ -422,9 +481,15 @@ async function startCamera() {
       video: { facingMode: { ideal: facingMode }, width: { ideal: 640 }, height: { ideal: 640 } }
     });
     video.srcObject = stream;
+    return true;
   } catch {
-    try { stream = await navigator.mediaDevices.getUserMedia({ video: true }); video.srcObject = stream; }
-    catch { alert('camera access required'); }
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ video: true });
+      video.srcObject = stream;
+      return true;
+    } catch {
+      return false;
+    }
   }
 }
 
@@ -538,6 +603,16 @@ function makeMove(colorIdx) {
   render(); updateStatus(); checkEnd(colorIdx);
 }
 
+function brightestPaletteColor() {
+  let best = 0, bestL = -1;
+  for (let i = 0; i < palette.length; i++) {
+    const [r, g, b] = palette[i];
+    const l = 0.299*r + 0.587*g + 0.114*b;
+    if (l > bestL) { bestL = l; best = i; }
+  }
+  return palette[best];
+}
+
 function checkEnd(colorIdx) {
   if (floodSet.size === GRID*GRID) {
     gameActive = false;
@@ -546,7 +621,7 @@ function checkEnd(colorIdx) {
   } else if (moves >= MAX_MOVES) {
     gameActive = false;
     colorBtnsEl.style.display = 'none';
-    const [R, G, B] = palette[colorIdx];
+    const [R, G, B] = brightestPaletteColor();
     document.body.style.transition = 'background 0.4s';
     document.body.style.background = `rgb(${R},${G},${B})`;
     setTimeout(() => {
@@ -557,9 +632,6 @@ function checkEnd(colorIdx) {
 }
 
 function renderSnapshot() {
-  // Unflooded: grayscale (colorless real world).
-  // Flooded: posterized (flat artificial palette).
-  // Flooding transforms gray → vivid flat color.
   sCtx.drawImage(grayPhoto, 0, 0);
   if (floodSet.size === 0) return;
   sCtx.save();
@@ -592,24 +664,63 @@ function render() {
   });
 }
 
-function updateStatus() { moveCountEl.textContent = moves; }
+function updateStatus() {
+  moveCountEl.textContent = moves;
+  retryShuffleBtn.textContent = (moves === 0 && !isShuffled) ? 'shuffle' : 'retry';
+}
 
-document.getElementById('retry-btn').addEventListener('click', () => {
-  grid = originalGrid.map(row => [...row]); startGame();
+// Randomly redistribute palette colors across all grid cells (classic mode layout)
+function doShuffle() {
+  isShuffled = true;
+  for (let r = 0; r < GRID; r++) {
+    originalGrid[r] = Array.from({length: GRID}, () => Math.floor(Math.random() * N_COLORS));
+  }
+  grid = originalGrid.map(row => [...row]);
+  startGame();
+}
+
+// Restore photo-derived grid (reverse of shuffle)
+function restorePhoto() {
+  isShuffled = false;
+  originalGrid = photoGrid.map(row => [...row]);
+  grid = originalGrid.map(row => [...row]);
+  startGame();
+}
+
+retryShuffleBtn.addEventListener('click', () => {
+  if (moves === 0 && !isShuffled) {
+    doShuffle();
+  } else if (moves === 0 && isShuffled) {
+    restorePhoto();
+  } else {
+    grid = originalGrid.map(row => [...row]);
+    startGame();
+  }
 });
 
-function goToCamera() {
+async function goToCamera() {
   gamePhase = false;
   gameSection.style.display = 'none';
+  const ok = await startCamera();
+  if (!ok) {
+    processCapture(makeTestPattern());
+    return;
+  }
   cameraSection.style.display = 'flex';
-  startCamera();
   previewRafId = requestAnimationFrame(tickPreview);
 }
 document.getElementById('recapture-btn').addEventListener('click', goToCamera);
 
 // --- boot ---
-startCamera();
-previewRafId = requestAnimationFrame(tickPreview);
+(async () => {
+  const ok = await startCamera();
+  if (ok) {
+    previewRafId = requestAnimationFrame(tickPreview);
+  } else {
+    cameraSection.style.display = 'none';
+    processCapture(makeTestPattern());
+  }
+})();
 </script>
 </body>
 </html>
